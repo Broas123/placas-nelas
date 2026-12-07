@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Placas Nelas</title>
+<meta name="theme-color" content="#0b4f8a">
+<meta name="claude:search" content="App de campo para instalar placas em paragens de autocarro: mapa com GPS, aviso ao chegar a cada paragem, fotos de prova, motivos de problema, rota em troços para o Google Maps e relatório para partilhar. Interface azul de sinalética com navegação em baixo.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+/* VOICE: field tool for a technician in the sun — big targets, few words
+   IDEA: a road-sign installer's job sheet: blue sign panel, a map that is the work
+   PICTURE: the map of every pole coloured by status, with "you are here"
+   COLOUR/TYPE: sign blue #0b4f8a, white, status red/green/amber; system sans for offline
+   LAYOUT: top bar with progress, one view at a time, bottom tab bar, bottom sheet per stop */
+:root{color-scheme:light dark;--bg:light-dark(#f3f5f7,#0e1317);--card:light-dark(#fff,#172028);--ink:light-dark(#111a21,#e9eef2);--mute:light-dark(#5a6772,#98a5af);--line:light-dark(#dbe2e7,#27323b);--blue:#0b4f8a;--blue2:light-dark(#0b4f8a,#7db8ec);--todo:#d1495b;--done:#1f9255;--prob:#e39b1b;--map:light-dark(#e8edf1,#18222a);--sat:env(safe-area-inset-top);--sab:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #6fb3ff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.bar{background:var(--blue);color:#fff;padding:calc(10px + var(--sat)) 14px 10px;display:flex;align-items:center;gap:12px;flex:none}
+.bar h1{font-size:19px;margin:0;line-height:1.1;font-weight:700}
+.bar small{display:block;font-size:13px;color:#cfe0f0}
+.bar .pct{margin-inline-start:auto;text-align:right;font-weight:800;font-size:24px;line-height:1}
+.bar .pct small{font-weight:500}
+.meter{height:5px;background:#08385f;display:flex;flex:none}.meter i{display:block;height:100%}
+.gps{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#cfe0f0}
+.gps i{width:9px;height:9px;border-radius:50%;background:#9aa7b1;display:inline-block}
+.gps.ok i{background:#3ce08a}.gps.weak i{background:#f2b33d}
+</style>
+<header class="bar">
+  <div><h1>Placas MOBI Nelas</h1><span class="gps" id="gps"><i></i><span>GPS desligado</span></span></div>
+  <div class="pct"><span id="pct">0%</span><small id="cnt">0/154</small></div>
+</header>
+<div class="meter" id="meter"></div>
+
+<style>
+main{flex:1;position:relative;overflow:hidden}
+.view{position:absolute;inset:0;overflow-y:auto;display:none;-webkit-overflow-scrolling:touch}
+.view.on{display:block}
+#v-map{overflow:hidden}
+#map{position:absolute;inset:0;background:var(--map)}
+.leaflet-container{font:inherit;background:var(--map)}
+.leaflet-control-attribution{font-size:10px!important}
+.lbl{background:transparent;border:0;box-shadow:none;font:600 12px/1 system-ui,sans-serif;color:var(--mute);white-space:nowrap;padding:0}.lbl::before{display:none}
+.flbl{background:transparent;border:0;box-shadow:none;font:800 13px/1 system-ui,sans-serif;color:var(--blue2);opacity:.8;white-space:nowrap;padding:0}.flbl::before{display:none}
+.fab{position:absolute;right:12px;z-index:500;display:flex;flex-direction:column;gap:8px}
+.fab button{width:52px;height:52px;border-radius:14px;border:1px solid var(--line);background:var(--card);box-shadow:0 2px 10px rgba(0,0,0,.18);display:grid;place-items:center;padding:0}
+.fab button svg{width:24px;height:24px}
+.fab button[aria-pressed=true]{background:var(--blue);color:#fff;border-color:var(--blue)}
+.next{position:absolute;left:12px;right:76px;bottom:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:500;min-height:52px;border-radius:14px;border:0;background:var(--blue);color:#fff;font-weight:700;box-shadow:0 3px 12px rgba(0,0,0,.25);padding:6px 14px;text-align:left;line-height:1.2}
+.next small{display:block;font-weight:500;font-size:13px;color:#d6e6f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.near{position:absolute;left:12px;right:76px;top:12px;z-index:600;background:var(--done);color:#fff;border:0;border-radius:14px;padding:12px 14px;text-align:left;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.25);display:none;line-height:1.25}
+.near.on{display:block;animation:pop .25s ease-out}
+.near small{display:block;font-weight:500;opacity:.9}
+@keyframes pop{from{transform:translateY(-8px);opacity:0}}
+</style>
+<main>
+<section class="view on" id="v-map">
+  <div id="map"></div>
+  <button class="near" id="near" type="button"></button>
+  <div class="fab" style="top:12px">
+    <button type="button" id="b-loc" aria-label="Centrar na minha posição" title="A minha posição"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+    <button type="button" id="b-fit" aria-label="Ver o concelho todo" title="Ver tudo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button type="button" id="b-tiles" aria-pressed="false" aria-label="Mapa detalhado com nomes de ruas (precisa de internet)" title="Mapa detalhado"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg></button>
+    <button type="button" id="b-route" aria-pressed="true" aria-label="Mostrar a rota" title="Rota"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7"/></svg></button>
+  </div>
+  <button class="next" id="next" type="button"></button>
+</section>
+
+<style>
+.pad{padding:14px 14px 28px;max-width:760px;margin:0 auto}
+.tools{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 14px 10px;border-bottom:1px solid var(--line)}
+.tools input{width:100%;font-size:16px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
+.chips{display:flex;gap:6px;overflow-x:auto;margin-top:8px;padding-bottom:2px}
+.chips button{flex:none;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:var(--card);font-size:14px;white-space:nowrap}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.fr{font-size:22px;margin:22px 0 4px;color:var(--blue2);display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.fr span,.loc span{font-size:14px;font-weight:500;color:var(--mute);white-space:nowrap}
+.loc{font-size:17px;margin:14px 0 2px;display:flex;justify-content:space-between;gap:8px}
+.row{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-top:8px;text-align:left}
+.pill{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:15px}
+.row b{display:block;line-height:1.25}
+.row small{color:var(--mute);font-size:13px}
+.row .d{font-size:14px;font-weight:700;color:var(--blue2);white-space:nowrap}
+.empty{color:var(--mute);padding:24px 0;text-align:center}
+</style>
+<section class="view" id="v-list">
+  <div class="tools">
+    <input id="q" type="search" placeholder="Procurar paragem, aldeia ou código" autocomplete="off">
+    <div class="chips" id="flt">
+      <button type="button" data-f="todo" aria-pressed="true">Por fazer</button>
+      <button type="button" data-f="all" aria-pressed="false">Todas</button>
+      <button type="button" data-f="done" aria-pressed="false">Concluídas</button>
+      <button type="button" data-f="prob" aria-pressed="false">Com problema</button>
+    </div>
+    <div class="chips" id="srt">
+      <button type="button" data-s="near" aria-pressed="false">Mais perto</button>
+      <button type="button" data-s="route" aria-pressed="false">Ordem da rota</button>
+      <button type="button" data-s="fr" aria-pressed="true">Por freguesia</button>
+    </div>
+  </div>
+  <div class="pad" id="list"></div>
+</section>
+
+<style>
+.leg{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px}
+.leg.done{box-shadow:inset 5px 0 0 var(--done)}
+.leg h3{margin:0;font-size:19px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.leg h3 span{font-size:14px;font-weight:600;color:var(--mute);white-space:nowrap}
+.leg p{margin:4px 0 0;color:var(--mute);font-size:14px}
+.leg ol{margin:8px 0 0;padding-inline-start:2.4em;font-size:15px}
+.leg li{padding:3px 0}.leg li.ok{color:var(--mute);text-decoration:line-through}
+.leg li button{border:0;background:none;padding:0;text-align:left;color:inherit;text-decoration:inherit}
+.leg details summary{min-height:40px;display:flex;align-items:center;color:var(--blue2);font-weight:600;cursor:pointer}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:50px;border-radius:12px;border:0;background:var(--blue);color:#fff;font-weight:700;text-decoration:none;margin-top:10px;padding:8px 12px;text-align:center}
+.btn.alt{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.btn.green{background:var(--done)}
+.btn.red{background:transparent;color:var(--todo);border:1px solid var(--todo)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.two .btn{margin-top:8px}
+.intro{color:var(--mute);margin:0}
+h2.t{font-size:24px;margin:4px 0 6px}
+</style>
+<section class="view" id="v-route">
+  <div class="pad">
+    <h2 class="t">Rota</h2>
+    <p class="intro" id="rsum"></p>
+    <button class="btn" type="button" id="b-nextroute"></button>
+    <div id="legs"></div>
+  </div>
+</section>
+
+<style>
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.stat b{display:block;font-size:30px;line-height:1.05}
+.stat span{color:var(--mute);font-size:14px}
+.frbar{margin-top:10px}
+.frbar div{display:flex;justify-content:space-between;font-size:14px;gap:8px}
+.frbar .tr{height:10px;border-radius:6px;background:var(--line);overflow:hidden;display:flex;margin-top:4px}
+.frbar .tr i{display:block;height:100%}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px}
+.card h3{margin:0 0 6px;font-size:18px}
+.card p{margin:0;color:var(--mute);font-size:14px}
+label.f{display:block;font-size:14px;color:var(--mute);margin-top:6px}
+label.f input{display:block;width:100%;margin-top:4px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-size:16px}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px}
+.sw input{width:24px;height:24px}
+</style>
+<section class="view" id="v-rep">
+  <div class="pad">
+    <h2 class="t">Relatório</h2>
+    <div class="stats" id="stats"></div>
+    <div class="card"><h3>Por freguesia</h3><div id="frbars"></div></div>
+    <div class="card">
+      <h3>Enviar progresso</h3>
+      <label class="f">Nome do técnico<input id="tech" type="text" autocomplete="name" placeholder="Ex.: João Silva"></label>
+      <button class="btn green" type="button" id="b-share">Partilhar resumo (WhatsApp…)</button>
+      <div class="two"><button class="btn alt" type="button" id="b-zip">Relatório + fotos (ZIP)</button><button class="btn alt" type="button" id="b-csv">Só tabela (CSV)</button></div>
+      <p style="margin-top:8px">O ZIP leva a tabela com data, hora e posição GPS de cada placa, mais as fotos com o código da paragem no nome.</p>
+    </div>
+    <div class="card">
+      <h3>Cópia de segurança</h3>
+      <p>Guarda o progresso num ficheiro, para passar para outro telemóvel ou juntar ao progresso de outro técnico. As fotos não vão neste ficheiro; vão no ZIP.</p>
+      <div class="two"><button class="btn alt" type="button" id="b-bak">Exportar</button><button class="btn alt" type="button" id="b-imp">Importar e juntar</button></div>
+      <input type="file" id="impf" accept="application/json,.json" hidden>
+    </div>
+    <div class="card">
+      <h3>Definições</h3>
+      <label class="sw">Ecrã sempre ligado enquanto a app está aberta<input type="checkbox" id="wake"></label>
+      <label class="sw">Vibrar ao chegar a uma paragem<input type="checkbox" id="vib" checked></label>
+      <label class="sw">Distância para "chegaste" (metros)<select id="rad" style="min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 8px"><option>25</option><option selected>40</option><option>60</option><option>100</option></select></label>
+      <button class="btn red" type="button" id="b-reset">Apagar todo o progresso</button>
+    </div>
+    <p class="intro" style="margin-top:18px;font-size:13px">Paragens: lista oficial da rede MobiViseuDãoLafões (códigos NLS_), dezembro de 2026. Estradas © contribuidores OpenStreetMap; limites de freguesia CAOP/DGT. Os dados ficam guardados só neste telemóvel. <span id="ver"></span></p>
+  </div>
+</section>
+</main>
+
+<style>
+nav.tabs{flex:none;display:grid;grid-template-columns:repeat(4,1fr);background:var(--card);border-top:1px solid var(--line);padding-bottom:var(--sab)}
+nav.tabs button{min-height:60px;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;font-weight:600;color:var(--mute)}
+nav.tabs svg{width:24px;height:24px}
+nav.tabs button[aria-current=page]{color:var(--blue2)}
+</style>
+<nav class="tabs" id="tabs">
+  <button type="button" data-v="map" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>Mapa</button>
+  <button type="button" data-v="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Paragens</button>
+  <button type="button" data-v="route"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7"/></svg>Rota</button>
+  <button type="button" data-v="rep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Relatório</button>
+</nav>
+
+<style>
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:900;display:none}
+.scrim.on{display:block}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:901;background:var(--card);border-radius:20px 20px 0 0;max-height:88vh;overflow-y:auto;padding:8px 16px calc(18px + var(--sab));transform:translateY(105%);transition:transform .22s ease-out;box-shadow:0 -6px 24px rgba(0,0,0,.25)}
+.sheet.on{transform:none}
+.grab{width:44px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 10px}
+.sheet h2{margin:0;font-size:22px;line-height:1.15}
+.meta{color:var(--mute);font-size:14px;margin-top:4px}
+.pole{border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:12px}
+.pole .hd{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.pole .hd b{font-size:16px}.pole .hd small{color:var(--mute);font-size:13px;text-align:right}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+.seg button{min-height:50px;border-radius:12px;border:1px solid var(--line);background:transparent;font-size:14px;font-weight:600;padding:2px}
+.seg button.on[data-s="0"]{background:var(--todo);border-color:var(--todo);color:#fff}
+.seg button.on[data-s="1"]{background:var(--done);border-color:var(--done);color:#fff}
+.seg button.on[data-s="2"]{background:var(--prob);border-color:var(--prob);color:#1d1400}
+.extra{display:none;margin-top:10px;gap:8px}
+.extra.on{display:grid}
+.extra select,.extra textarea{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:16px}
+.ph{display:flex;gap:10px;align-items:center;margin-top:10px}
+.ph img{width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.ph label{flex:1;min-height:48px;border-radius:12px;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;cursor:pointer}
+.ph label input{display:none}
+.ph .rm{min-height:48px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:none;font-size:14px}
+.toast{position:fixed;left:12px;right:12px;bottom:calc(76px + var(--sab));z-index:950;background:#111a21;color:#fff;border-radius:14px;padding:10px 12px 10px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;transform:translateY(160%);transition:transform .2s;box-shadow:0 4px 18px rgba(0,0,0,.3)}
+.toast.on{transform:none}
+.toast button{min-height:44px;padding:0 14px;border-radius:10px;border:0;background:#2b3a46;color:#9fd0ff;font-weight:700}
+.dlg{position:fixed;inset:0;z-index:960;display:none;place-items:center;background:rgba(0,0,0,.45);padding:20px}
+.dlg.on{display:grid}
+.dlg>div{background:var(--card);border-radius:16px;padding:18px;max-width:360px;width:100%}
+.dlg p{margin:0 0 12px}
+</style>
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="grab"></div><div id="shc"></div></div>
+<div class="toast" id="toast" role="status"><span id="tmsg"></span><button type="button" id="tundo">Anular</button></div>
+<div class="dlg" id="dlg"><div><p id="dmsg"></p><div class="two"><button class="btn alt" type="button" id="dno">Cancelar</button><button class="btn red" type="button" id="dyes">Confirmar</button></div></div></div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/jszip.min.js" defer></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

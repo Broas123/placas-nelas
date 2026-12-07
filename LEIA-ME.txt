@@ -1,0 +1,24 @@
+PLACAS MOBI NELAS — app para Android (PWA)
+==========================================
+
+1) PUBLICAR (uma vez, ~2 minutos)
+   A app tem de estar num endereço https. Qualquer destas serve:
+   - Vercel: nesta pasta, corre  npx vercel --prod  (ou cria um repositório no
+     GitHub com estes ficheiros e importa-o em vercel.com/new).
+   - Netlify: arrasta esta pasta para app.netlify.com/drop
+   - GitHub Pages: repositório com estes ficheiros > Settings > Pages > branch main.
+   Não precisa de servidor nem de base de dados: são só ficheiros estáticos.
+
+2) INSTALAR NO SAMSUNG DO TÉCNICO
+   - Abre o link no Chrome.
+   - Menu (3 pontos) > "Adicionar ao ecrã principal" > "Instalar".
+   - Abre a app pelo ícone e aceita a localização (GPS) e a câmara.
+   - Depois da primeira abertura com internet, funciona sem rede
+     (o mapa detalhado com nomes de ruas é que precisa de internet).
+
+3) ATUALIZAR
+   Volta a publicar os ficheiros e muda o nome da cache em sw.js
+   (placas-nelas-v1 -> v2). O progresso do técnico não se perde.
+
+Os dados (estados, notas, fotos) ficam guardados no telemóvel.
+Usar "Relatório > Partilhar resumo / Relatório + fotos (ZIP)" para os enviar.
