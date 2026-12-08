@@ -1,7 +1,7 @@
 /* Placas MOBI Nelas — app de campo */
 {
 'use strict';
-const VERSION='1.0.0';
+const VERSION='1.2.0';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const NAMES=['Por instalar','Instalada','Problema'];
@@ -24,7 +24,8 @@ const KEY='placas-nelas-v2',CFG='placas-nelas-cfg';
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
 let S=ls.get(KEY,null);
 if(!S){S={};const old=ls.get('nelas-placas-v1',{});Object.entries(old).forEach(([c,s])=>{if(PC[c]&&s)S[c]={s}})}
-let cfg=Object.assign({tech:'',wake:false,vib:true,rad:40},ls.get(CFG,{}));
+let cfg=Object.assign({tech:'',wake:false,vib:true,rad:40,navpad:48},ls.get(CFG,{}));
+const applyPad=()=>document.documentElement.style.setProperty('--navpad',(+cfg.navpad||0)+'px');applyPad();
 const save=()=>ls.set(KEY,S);const saveCfg=()=>ls.set(CFG,cfg);
 const st=c=>(S[c]&&S[c].s)||0;
 const gstate=b=>{const g=G[b],d=g.filter(p=>st(p.c)===1).length,pr=g.filter(p=>st(p.c)===2).length;return{n:g.length,d,pr,todo:g.length-d-pr,full:d===g.length}};
@@ -57,8 +58,10 @@ const vib=p=>{try{if(cfg.vib&&navigator.vibrate)navigator.vibrate(p)}catch(e){}}
 
 /* ---------- toast / diálogo ---------- */
 let tT=null,undoFn=null;
-function toast(msg,undo){$('tmsg').textContent=msg;undoFn=undo||null;$('tundo').style.display=undo?'':'none';$('toast').classList.add('on');clearTimeout(tT);tT=setTimeout(()=>$('toast').classList.remove('on'),undo?6000:3000)}
-$('tundo').addEventListener('click',()=>{if(undoFn)undoFn();undoFn=null;$('toast').classList.remove('on')});
+const relayout=()=>requestAnimationFrame(()=>{if(map)map.invalidateSize({pan:false})});
+function toast(msg,undo){$('tmsg').textContent=msg;undoFn=undo||null;$('tundo').style.display=undo?'':'none';const was=$('toast').classList.contains('on');$('toast').classList.add('on');if(!was)relayout();clearTimeout(tT);tT=setTimeout(hideToast,undo?6000:3500)}
+function hideToast(){if(!$('toast').classList.contains('on'))return;$('toast').classList.remove('on');relayout()}
+$('tundo').addEventListener('click',()=>{const f=undoFn;undoFn=null;hideToast();if(f)f()});
 function confirmBox(msg){return new Promise(res=>{$('dmsg').textContent=msg;$('dlg').classList.add('on');const done=v=>{$('dlg').classList.remove('on');$('dyes').onclick=$('dno').onclick=null;res(v)};$('dyes').onclick=()=>done(true);$('dno').onclick=()=>done(false)})}
 
 /* ---------- GPS ---------- */
@@ -94,7 +97,7 @@ function onMove(){
 $('near').addEventListener('click',e=>openSheet(e.currentTarget.dataset.b));
 
 /* ---------- mapa ---------- */
-let map=null,meMk=null,meAcc=null,follow=false,tiles=null,vecG=null,frPolys=[],routeL=null;const mk={};
+let map=null,meMk=null,meAcc=null,follow=false,tiles=null,vecG=null,frPolys=[],routeL=null,legL=null;const mk={};
 function dark(){return matchMedia('(prefers-color-scheme: dark)').matches}
 function buildMap(){
   if(!window.L){$('map').innerHTML='<p class="empty">Não foi possível carregar o mapa.</p>';return}
@@ -112,9 +115,7 @@ function buildMap(){
     if(k<4)L.polyline(ls,{renderer:cv,interactive:false,color:ro[k],weight:w[k]+1.6,lineCap:'round',lineJoin:'round'}).addTo(vecG);
     L.polyline(ls,{renderer:cv,interactive:false,color:rc[k],weight:w[k],dashArray:k===4?'3 3':null,lineCap:'round',lineJoin:'round'}).addTo(vecG)});
   B.rail.forEach(l=>{L.polyline(sw(l),{renderer:cv,interactive:false,color:D?'#9aa5ad':'#5d6770',weight:3}).addTo(vecG);L.polyline(sw(l),{renderer:cv,interactive:false,color:D?'#18222a':'#fff',weight:1.4,dashArray:'6 6'}).addTo(vecG)});
-  routeL=L.layerGroup([
-    L.polyline(R.path,{color:D?'#0b3d91':'#1557b0',weight:10,opacity:1,interactive:false,lineCap:'round',lineJoin:'round'}),
-    L.polyline(R.path,{color:'#4285f4',weight:6.5,opacity:1,interactive:false,lineCap:'round',lineJoin:'round'})]);
+  routeL=L.layerGroup(routeLine(R.path));
   // etiquetas
   const locG=L.layerGroup(),frG=L.layerGroup(),locs={};
   P.forEach(p=>{(locs[p.loc]=locs[p.loc]||[]).push(p)});
@@ -139,8 +140,28 @@ function setTiles(on){
   else{if(tiles)map.removeLayer(tiles);vecG.addTo(map);frPolys.forEach(p=>p.setStyle({fillOpacity:.65}))}
 }
 $('b-tiles').addEventListener('click',()=>setTiles(!cfg.tiles));
-$('b-fit').addEventListener('click',()=>{follow=false;$('b-loc').setAttribute('aria-pressed','false');fitAll()});
-$('b-route').addEventListener('click',e=>{const on=e.currentTarget.getAttribute('aria-pressed')!=='true';e.currentTarget.setAttribute('aria-pressed',on);cfg.route=on;saveCfg();if(on){routeL.addTo(map);routeL.getLayers().reverse().forEach(l=>l.bringToBack())}else map.removeLayer(routeL)});
+$('b-fit').addEventListener('click',()=>{if(legL)clearLeg();follow=false;$('b-loc').setAttribute('aria-pressed','false');fitAll()});
+function routeLine(path){const D=dark();return [L.polyline(path,{color:D?'#0b3d91':'#1557b0',weight:10,opacity:1,interactive:false,lineCap:'round',lineJoin:'round'}),L.polyline(path,{color:'#4285f4',weight:6.5,opacity:1,interactive:false,lineCap:'round',lineJoin:'round'})]}
+const pinIcon=(k,t)=>L.divIcon({className:'',html:'<div class="pin '+k+'"><b>'+t+'</b></div>',iconSize:[34,34],iconAnchor:[17,40]});
+function showLeg(i){
+  if(!map)return;clearLeg(true);
+  const [a,c]=R.legs[i],pts=R.order.concat([R.order[0]]),path=R.path.slice(a,c).flat(),A=gpos(pts[a]),B=gpos(pts[c]);
+  const ln=routeLine(path);
+  legL=L.layerGroup(ln.concat([
+    L.marker([A.la,A.lo],{icon:pinIcon('s','I'),zIndexOffset:1000,title:'Início'}).bindTooltip('Início: '+esc(G[pts[a]][0].n),{direction:'top',offset:[0,-38]}).on('click',()=>openSheet(pts[a])),
+    L.marker([B.la,B.lo],{icon:pinIcon('e','F'),zIndexOffset:1000,title:'Fim'}).bindTooltip('Fim: '+esc(G[pts[c]][0].n),{direction:'top',offset:[0,-38]}).on('click',()=>openSheet(pts[c]))])).addTo(map);
+  ln[1].bringToBack();ln[0].bringToBack();
+  if(routeL)map.removeLayer(routeL);
+  $('legtxt').innerHTML='Troço '+(i+1)+'<small>'+esc(G[pts[a]][0].loc)+' → '+esc(G[pts[c]][0].loc)+' · ~'+R.legs[i][2].toLocaleString('pt-PT')+' km</small>';
+  $('legbar').classList.add('on');$('near').style.top='78px';
+  follow=false;$('b-loc').setAttribute('aria-pressed','false');
+  map.fitBounds(L.latLngBounds(path),{padding:[60,40]});
+}
+function clearLeg(keep){if(legL){map.removeLayer(legL);legL=null}$('legbar').classList.remove('on');$('near').style.top='';
+  if(!keep&&routeL&&cfg.route!==false){routeL.addTo(map);routeL.getLayers().reverse().forEach(l=>l.bringToBack())}}
+$('legclose').addEventListener('click',()=>{clearLeg();fitAll()});
+$('b-route').addEventListener('click',e=>{if(legL){clearLeg();if(cfg.route===false){cfg.route=true;saveCfg();e.currentTarget.setAttribute('aria-pressed','true');routeL.addTo(map);routeL.getLayers().reverse().forEach(l=>l.bringToBack())}return}
+  const on=e.currentTarget.getAttribute('aria-pressed')!=='true';e.currentTarget.setAttribute('aria-pressed',on);cfg.route=on;saveCfg();if(on){routeL.addTo(map);routeL.getLayers().reverse().forEach(l=>l.bringToBack())}else map.removeLayer(routeL)});
 $('b-loc').addEventListener('click',e=>{startGPS();follow=true;e.currentTarget.setAttribute('aria-pressed','true');if(me&&map)map.setView([me.la,me.lo],Math.max(map.getZoom(),16));else toast('À procura do sinal GPS…')});
 function paint(c){if(mk[c])mk[c].setStyle({fillColor:COL[st(c)]})}
 
@@ -256,7 +277,7 @@ function renderRoute(){
       '<button class="btn alt" type="button" data-leg="'+i+'">Ver no mapa</button></div>'}).join('');
 }
 $('v-route').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;
-  if(t.dataset.leg!==undefined){const [a,c]=R.legs[+t.dataset.leg];const ll=R.order.concat([R.order[0]]).slice(a,c+1).map(b=>{const p=gpos(b);return[p.la,p.lo]});show('map');map.fitBounds(ll,{padding:[40,40]});return}
+  if(t.dataset.leg!==undefined){show('map');setTimeout(()=>showLeg(+t.dataset.leg),30);return}
   if(t.dataset.b){openSheet(t.dataset.b);return}
   if(t.id==='b-nextroute'&&t.dataset.b){show('map');flyTo(t.dataset.b);openSheet(t.dataset.b)}});
 
@@ -267,11 +288,12 @@ function renderRep(){const s=stats();
   $('stats').innerHTML=[[s.d+'/'+s.n,'placas instaladas'],[s.today,'instaladas hoje'],[s.todo,'por instalar'],[s.pr,'com problema'],[s.gdone+'/'+GK.length,'paragens concluídas'],[s.ph,'fotos tiradas']].map(([b,t])=>'<div class="stat"><b>'+esc(b)+'</b><span>'+t+'</span></div>').join('');
   const fr={};P.forEach(p=>{const o=fr[p.f]=fr[p.f]||{n:0,d:0,pr:0};o.n++;if(st(p.c)===1)o.d++;if(st(p.c)===2)o.pr++});
   $('frbars').innerHTML=Object.keys(fr).sort((a,b)=>a.localeCompare(b,'pt')).map(f=>{const o=fr[f];return '<div class="frbar"><div><span>'+esc(f)+'</span><b>'+o.d+'/'+o.n+'</b></div><div class="tr"><i style="width:'+o.d/o.n*100+'%;background:var(--done)"></i><i style="width:'+o.pr/o.n*100+'%;background:var(--prob)"></i></div></div>'}).join('');
-  $('tech').value=cfg.tech||'';$('wake').checked=!!cfg.wake;$('vib').checked=cfg.vib!==false;$('rad').value=String(cfg.rad);
+  $('tech').value=cfg.tech||'';$('wake').checked=!!cfg.wake;$('vib').checked=cfg.vib!==false;$('rad').value=String(cfg.rad);$('navpad').value=String(cfg.navpad);
 }
 $('tech').addEventListener('change',e=>{cfg.tech=e.target.value.trim();saveCfg()});
 $('vib').addEventListener('change',e=>{cfg.vib=e.target.checked;saveCfg()});
 $('rad').addEventListener('change',e=>{cfg.rad=+e.target.value;saveCfg()});
+$('navpad').addEventListener('change',e=>{cfg.navpad=+e.target.value;saveCfg();applyPad();relayout()});
 function summaryText(){const s=stats(),d=new Date().toLocaleDateString('pt-PT');
   let t='Placas MOBI Nelas — '+d+(cfg.tech?' — '+cfg.tech:'')+'\nInstaladas: '+s.d+'/'+s.n+' ('+Math.round(s.d/s.n*100)+'%)\nHoje: '+s.today+'\nPor instalar: '+s.todo+'\nCom problema: '+s.pr;
   if(s.probs.length)t+='\n\nProblemas:\n'+s.probs.map(p=>'• '+p.c+' '+p.n+': '+((S[p.c].r||'sem motivo')+(S[p.c].n?' — '+S[p.c].n:''))).join('\n');
@@ -320,5 +342,11 @@ $('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)s
 /* ---------- arranque ---------- */
 $('ver').textContent='Versão '+VERSION+'.';
 buildMap();renderProg();renderNext();startGPS();if(cfg.wake)wake(true);
-if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
+if('serviceWorker' in navigator&&location.protocol==='https:'){
+  const had=!!navigator.serviceWorker.controller;let reloaded=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!had||reloaded)return;
+    if(sheetB){toast('Há uma versão nova da app. Aplica-se quando voltares a abrir.');return}
+    reloaded=true;location.reload()});
+  navigator.serviceWorker.register('sw.js').catch(()=>{})}
+try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 }
